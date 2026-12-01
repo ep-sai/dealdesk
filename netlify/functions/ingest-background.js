@@ -87,18 +87,18 @@ async function process_(b64, filename) {
   // 3. Felder auf das Format der Smile-API umstellen
   const data = {
     customer: p.kunde || null,
-    offerNo: p.angebotsnr,
-    offerDate: p.angebotsdatum || null,
-    contractStart: p.vertragsbeginn || null,
+    offerNo: String(p.angebotsnr).trim(),
+    offerDate: toIsoDate(p.angebotsdatum),
+    contractStart: toIsoDate(p.vertragsbeginn),
     term: p.laufzeit || null,
-    termMonths: p.laufzeit_monate || 12,
+    termMonths: toInt(p.laufzeit_monate) || 12,
     renewal: p.verlaengerung || "12 Monate",
-    contractEnd: p.vertragsende_iso || null,
-    investGross: p.invest_brutto || null,
-    discountPct: p.invest_rabatt_prozent || null,
-    investFinal: p.invest_final || null,
+    contractEnd: toIsoDate(p.vertragsende_iso),
+    investGross: toNum(p.invest_brutto),
+    discountPct: toNum(p.invest_rabatt_prozent),
+    investFinal: toNum(p.invest_final),
     paymentRhythm: p.invest_rhythmus === "monatlich" ? "monatlich" : "jaehrlich",
-    services: p.leistungen || [],
+    services: Array.isArray(p.leistungen) ? p.leistungen.map(String) : [],
     note: ((p.notiz || "") + " src:" + filename).trim(),
     status: "auto_captured"
   };
@@ -115,3 +115,35 @@ async function process_(b64, filename) {
   const out = await res.json().catch(() => ({}));
   console.log("ingested", out.id, out.offerNo, out.fileStored ?? out.file_stored ?? "");
 }
+
+// ---- Formate fuer die Smile-API ----
+// Datum als ISO "YYYY-MM-DD". Versteht "08.05.2025", "8.5.25", "2025-05-08" und "8. Mai 2025".
+// Was nicht eindeutig lesbar ist, wird null (statt ein ungueltiges Datum zu schicken).
+const MONATE = { januar: 1, jan: 1, februar: 2, feb: 2, maerz: 3, "märz": 3, mrz: 3, april: 4, apr: 4, mai: 5, juni: 6, jun: 6,
+  juli: 7, jul: 7, august: 8, aug: 8, september: 9, sep: 9, sept: 9, oktober: 10, okt: 10, november: 11, nov: 11, dezember: 12, dez: 12 };
+function toIsoDate(v) {
+  if (v == null || v === "") return null;
+  const s = String(v).trim().toLowerCase();
+  let y, m, d, x;
+  if ((x = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) { y = +x[1]; m = +x[2]; d = +x[3]; }
+  else if ((x = s.match(/^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{2,4})$/))) { d = +x[1]; m = +x[2]; y = +x[3]; }
+  else if ((x = s.match(/^(\d{1,2})\.?\s+([a-zäöü]+)\.?\s+(\d{2,4})$/)) && MONATE[x[2]]) { d = +x[1]; m = MONATE[x[2]]; y = +x[3]; }
+  else return null;
+  if (y < 100) y += 2000;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  return y + "-" + String(m).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+}
+// Zahl ohne Waehrung/Prozent. Versteht 12500, "12.500,00 €", "12,5 %", "12500.50".
+function toNum(v) {
+  if (v == null || v === "") return null;
+  if (typeof v === "number") return isFinite(v) ? v : null;
+  let s = String(v).replace(/[^\d.,-]/g, "");
+  if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
+  const n = parseFloat(s);
+  return isFinite(n) ? n : null;
+}
+function toInt(v) { const n = toNum(v); return n == null ? null : Math.round(n); }
+
+exports._test = { toIsoDate, toNum, toInt };
